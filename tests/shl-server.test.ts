@@ -2,11 +2,12 @@
 // Licensed under the MIT License. See LICENSE file in the project root.
 import { describe, it, expect, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { createHandler } from "../src/server/handler.js";
+import { createHandler, DEFAULT_MAX_PASSCODE_ATTEMPTS } from "../src/server/handler.js";
+import { hashPasscode as scryptPasscode } from "../src/shl/passcode.js";
 import type { SHLServerStorage, AuditableStorage, HandlerRequest, AccessEvent } from "../src/server/types.js";
 import type { SHLMetadata, Manifest } from "../src/shl/types.js";
 
-/** Hash a passcode with SHA-256 (matches create.ts storage format). */
+/** Hash a passcode the way SDKs before 0.7.0 stored it (unsalted SHA-256), still accepted. */
 function hashPasscode(passcode: string): string {
   return createHash("sha256").update(passcode).digest("hex");
 }
@@ -229,6 +230,75 @@ describe("createHandler — passcode validation", () => {
       body: { passcode: "secret" },
     }));
     expect(res.status).toBe(410);
+  });
+});
+
+describe("createHandler — scrypt passcodes and the attempt limit", () => {
+  const meta = async (extra: Partial<SHLMetadata> = {}): Promise<SHLMetadata> => ({
+    createdAt: new Date().toISOString(),
+    passcode: await scryptPasscode("secret"),
+    ...extra,
+  });
+  const stored = (storage: MockServerStorage, id: string): SHLMetadata =>
+    JSON.parse(storage.files.get(`${id}/metadata.json`) as string) as SHLMetadata;
+  const post = (id: string, passcode?: string) =>
+    makeRequest({ path: `/${id}`, ...(passcode === undefined ? {} : { body: { passcode } }) });
+
+  it("opens a link whose passcode is stored as scrypt", async () => {
+    const storage = new MockServerStorage();
+    seedStorage(storage, "s1", await meta());
+    const handler = createHandler({ storage });
+    expect((await handler(post("s1", "secret"))).status).toBe(200);
+    expect((await handler(post("s1", "wrong"))).status).toBe(401);
+  });
+
+  it("still opens a link created before 0.7.0 (SHA-256 passcode)", async () => {
+    const storage = new MockServerStorage();
+    seedStorage(storage, "legacy", { createdAt: new Date().toISOString(), passcode: hashPasscode("secret") });
+    const handler = createHandler({ storage });
+    expect((await handler(post("legacy", "secret"))).status).toBe(200);
+  });
+
+  it("counts wrong passcodes and reports the attempts left", async () => {
+    const storage = new MockServerStorage();
+    seedStorage(storage, "s2", await meta());
+    const handler = createHandler({ storage, maxPasscodeAttempts: 3 });
+
+    const r1 = await handler(post("s2", "wrong"));
+    expect(r1.status).toBe(401);
+    expect(JSON.parse(r1.body as string)).toMatchObject({ remainingAttempts: 2 });
+    expect(stored(storage, "s2").failedPasscodeAttempts).toBe(1);
+
+    // No passcode at all is not an attempt.
+    const r2 = await handler(post("s2"));
+    expect(r2.status).toBe(401);
+    expect(JSON.parse(r2.body as string)).toMatchObject({ remainingAttempts: 2 });
+    expect(stored(storage, "s2").failedPasscodeAttempts).toBe(1);
+  });
+
+  it("disables the link once the attempts are used up, even for the right passcode", async () => {
+    const storage = new MockServerStorage();
+    seedStorage(storage, "s3", await meta());
+    const handler = createHandler({ storage, maxPasscodeAttempts: 2 });
+
+    expect((await handler(post("s3", "wrong1"))).status).toBe(401);
+    const last = await handler(post("s3", "wrong2"));
+    expect(last.status).toBe(401);
+    expect(JSON.parse(last.body as string)).toMatchObject({ remainingAttempts: 0 });
+
+    const locked = await handler(post("s3", "secret"));
+    expect(locked.status).toBe(410);
+    expect(stored(storage, "s3").accessCount ?? 0).toBe(0);
+  });
+
+  it("defaults to 10 attempts", async () => {
+    expect(DEFAULT_MAX_PASSCODE_ATTEMPTS).toBe(10);
+    const storage = new MockServerStorage();
+    seedStorage(storage, "s4", await meta({ failedPasscodeAttempts: 9 }));
+    const handler = createHandler({ storage });
+    expect((await handler(post("s4", "secret"))).status).toBe(200);
+    expect((await handler(post("s4", "wrong"))).status).toBe(401);
+    expect((await handler(post("s4", "secret"))).status).toBe(410);
   });
 });
 

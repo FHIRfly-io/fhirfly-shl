@@ -2,6 +2,7 @@
 // Licensed under the MIT License. See LICENSE file in the project root.
 import { describe, it, expect } from "vitest";
 import { createHash } from "node:crypto";
+import { verifyPasscode } from "../src/shl/passcode.js";
 import { SHL } from "../src/index.js";
 import type { SHLStorage, ExpirationPreset } from "../src/shl/types.js";
 import { EXPIRATION_PRESETS } from "../src/shl/types.js";
@@ -192,8 +193,10 @@ describe("SHL.create() — options", () => {
 
     const metadataJson = storage.files.get(`${result.id}/metadata.json`) as string;
     const metadata = JSON.parse(metadataJson) as SHLMetadata;
-    // Passcode is stored as SHA-256 hash, not plaintext
-    expect(metadata.passcode).toBe(createHash("sha256").update("1234").digest("hex"));
+    // Passcode is stored as a salted scrypt hash: not plaintext, not bare SHA-256
+    expect(metadata.passcode).toMatch(/^scrypt\$/);
+    expect(metadata.passcode).not.toBe(createHash("sha256").update("1234").digest("hex"));
+    expect(await verifyPasscode("1234", metadata.passcode!)).toBe(true);
 
     expect(result.passcode).toBe("1234");
   });
