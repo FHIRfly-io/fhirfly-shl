@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-23
 
 ### Security
 - **Passcodes are now stored as a salted scrypt hash** (`scrypt$N$r$p$salt$hash`) in place of an unsalted SHA-256 digest. A short PIN stored as bare SHA-256 could be recovered offline by anyone who read `metadata.json`. Links created by earlier versions keep working: the handler, and the FHIRfly API, still accept the old format.
