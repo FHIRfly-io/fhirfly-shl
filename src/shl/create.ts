@@ -5,7 +5,7 @@ import { EXPIRATION_PRESETS } from "./types.js";
 import { ValidationError, StorageError, EncryptionError } from "../errors.js";
 import { generateKey, generateShlId, encryptBundle, encryptContent, base64url } from "./crypto.js";
 import { generateQRCode } from "./qrcode.js";
-import { createHash } from "node:crypto";
+import { hashPasscode } from "./passcode.js";
 
 /**
  * Create a SMART Health Link from a FHIR Bundle.
@@ -186,7 +186,7 @@ export async function create(options: SHLOptions): Promise<SHLResult> {
   };
   if (mode === "direct") metadata.mode = "direct";
   if (passcode) {
-    metadata.passcode = createHash("sha256").update(passcode).digest("hex");
+    metadata.passcode = await hashPasscode(passcode);
   }
   if (maxAccesses !== undefined) metadata.maxAccesses = maxAccesses;
   if (expiresAt) metadata.expiresAt = expiresAt.toISOString();

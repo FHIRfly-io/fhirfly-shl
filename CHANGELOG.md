@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Security
+- **Passcodes are now stored as a salted scrypt hash** (`scrypt$N$r$p$salt$hash`) in place of an unsalted SHA-256 digest. A short PIN stored as bare SHA-256 could be recovered offline by anyone who read `metadata.json`. Links created by earlier versions keep working: the handler, and the FHIRfly API, still accept the old format.
+- **The server handler now limits wrong passcodes per link.** After `maxPasscodeAttempts` failures (default 10, a new `SHLHandlerConfig` option) the link is disabled and the manifest endpoint answers 410. A 401 now includes `remainingAttempts`. The count is stored in `metadata.json` as `failedPasscodeAttempts`.
+
+### Added
+- `SHL.hashPasscode()`, `SHL.verifyPasscode()` and `SHL.isSupportedPasscodeHash()` for custom servers that verify passcodes themselves.
+
+### Upgrade note
+- With `FhirflyStorage`, upgrade after the FHIRfly API accepts scrypt passcode hashes. It does as of API 1.0.86.
+
 ## [0.6.1] - 2026-11-25
 
 ### Fixed

@@ -3,6 +3,7 @@
 export { create } from "./create.js";
 export { decode, decrypt, decryptContent, getEntryContent } from "./decode.js";
 export { revoke } from "./revoke.js";
+export { hashPasscode, verifyPasscode, isSupportedPasscodeHash } from "./passcode.js";
 export type { DecodedSHL } from "./decode.js";
 export { S3Storage, LocalStorage, AzureStorage, GCSStorage, FhirflyStorage } from "./storage.js";
 export type { S3StorageConfig, LocalStorageConfig, AzureStorageConfig, GCSStorageConfig, FhirflyStorageConfig } from "./storage.js";

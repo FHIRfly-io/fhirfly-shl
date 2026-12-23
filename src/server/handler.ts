@@ -8,7 +8,10 @@ import type {
 } from "./types.js";
 import { isAuditableStorage } from "./types.js";
 import type { SHLMetadata, Manifest } from "../shl/types.js";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { verifyPasscode } from "../shl/passcode.js";
+
+/** Default lifetime limit on wrong passcodes per link, after which the link is disabled. */
+export const DEFAULT_MAX_PASSCODE_ATTEMPTS = 10;
 
 /**
  * Create a framework-agnostic SHL request handler.
@@ -41,6 +44,7 @@ export function createHandler(
   config: SHLHandlerConfig,
 ): (req: HandlerRequest) => Promise<HandlerResponse> {
   const { storage, onAccess } = config;
+  const maxPasscodeAttempts = config.maxPasscodeAttempts ?? DEFAULT_MAX_PASSCODE_ATTEMPTS;
   const corsHeaders = resolveCorsHeaders(config.cors);
 
   return async (req: HandlerRequest): Promise<HandlerResponse> => {
@@ -61,7 +65,7 @@ export function createHandler(
 
     // Route: POST /{shlId} → manifest
     if (segments.length === 1 && req.method === "POST") {
-      response = await handleManifest(segments[0]!, req, storage, onAccess);
+      response = await handleManifest(segments[0]!, req, storage, maxPasscodeAttempts, onAccess);
     }
     // Route: GET /{shlId} → direct access (flag U)
     else if (segments.length === 1 && req.method === "GET") {
@@ -107,6 +111,7 @@ async function handleManifest(
   shlId: string,
   req: HandlerRequest,
   storage: SHLHandlerConfig["storage"],
+  maxPasscodeAttempts: number,
   onAccess?: SHLHandlerConfig["onAccess"],
 ): Promise<HandlerResponse> {
   // Read manifest to verify the SHL exists
@@ -117,9 +122,20 @@ async function handleManifest(
 
   // Atomically check access control + increment counter
   let updatedMetadata: SHLMetadata | null = null;
-  let accessDeniedReason: "expired" | "exhausted" | "passcode" | null = null;
+  let accessDeniedReason: "expired" | "exhausted" | "passcode" | "locked" | null = null;
+  let remainingAttempts = 0;
   const reqBody = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
   const providedPasscode = typeof reqBody["passcode"] === "string" ? reqBody["passcode"] : undefined;
+
+  // scrypt is async and slow, so check the passcode before the synchronous
+  // update below, against the hash read now. The update confirms the hash has
+  // not changed since; if it has, the attempt counts as wrong.
+  let verifiedHash: string | undefined;
+  if (providedPasscode !== undefined) {
+    const metaRaw = await storage.read(`${shlId}/metadata.json`);
+    const stored = metaRaw === null ? undefined : (parseMetadata(metaRaw)?.passcode);
+    if (stored && (await verifyPasscode(providedPasscode, stored))) verifiedHash = stored;
+  }
 
   updatedMetadata = await storage.updateMetadata(shlId, (metadata) => {
     // Check expiration
@@ -138,20 +154,24 @@ async function handleManifest(
       return null;
     }
 
-    // Check passcode (timing-safe comparison with SHA-256 hash)
+    // Check passcode. Wrong passcodes are counted per link, for the link's
+    // lifetime; at the limit the link is disabled (SHL spec).
     if (metadata.passcode) {
-      if (!providedPasscode) {
-        accessDeniedReason = "passcode";
+      const failed = metadata.failedPasscodeAttempts ?? 0;
+      if (failed >= maxPasscodeAttempts) {
+        accessDeniedReason = "locked";
         return null;
       }
-      const providedHash = createHash("sha256").update(providedPasscode).digest("hex");
-      const storedHash = metadata.passcode;
-      const a = Buffer.from(providedHash);
-      const b = Buffer.from(storedHash);
-      // Constant-time comparison: compare with self if lengths differ to avoid timing leak
-      if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      if (!providedPasscode) {
         accessDeniedReason = "passcode";
+        remainingAttempts = maxPasscodeAttempts - failed;
         return null;
+      }
+      if (verifiedHash === undefined || verifiedHash !== metadata.passcode) {
+        accessDeniedReason = "passcode";
+        remainingAttempts = Math.max(0, maxPasscodeAttempts - failed - 1);
+        // Store the failure; the handler still denies access.
+        return { ...metadata, failedPasscodeAttempts: failed + 1 };
       }
     }
 
@@ -169,8 +189,14 @@ async function handleManifest(
   if (accessDeniedReason === "exhausted") {
     return jsonResponse(410, { error: "SHL access limit reached" });
   }
+  if (accessDeniedReason === "locked") {
+    return jsonResponse(410, { error: "SHL disabled after too many incorrect passcodes", remainingAttempts: 0 });
+  }
   if (accessDeniedReason === "passcode") {
-    return jsonResponse(401, { error: "Invalid passcode" });
+    return jsonResponse(401, {
+      error: providedPasscode ? "Invalid passcode" : "Passcode required",
+      remainingAttempts,
+    });
   }
 
   // If updateMetadata returned null but no denied reason, metadata file is missing
@@ -350,4 +376,14 @@ function jsonResponse(status: number, body: unknown): HandlerResponse {
     },
     body: JSON.stringify(body),
   };
+}
+
+/** Parse stored metadata, or undefined if it is not valid JSON. */
+function parseMetadata(raw: string | Uint8Array): SHLMetadata | undefined {
+  try {
+    const text = typeof raw === "string" ? raw : new TextDecoder().decode(raw);
+    return JSON.parse(text) as SHLMetadata;
+  } catch {
+    return undefined;
+  }
 }

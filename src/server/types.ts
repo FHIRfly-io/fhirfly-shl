@@ -113,6 +113,12 @@ export interface SHLHandlerConfig {
    * Set to `false` to disable CORS headers entirely.
    */
   cors?: CorsConfig | false;
+
+  /**
+   * Wrong passcodes allowed per link over its lifetime. When they are used up,
+   * the link is disabled and the manifest endpoint answers 410. Default: 10.
+   */
+  maxPasscodeAttempts?: number;
 }
 
 /**

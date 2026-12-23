@@ -114,12 +114,17 @@ export interface Manifest {
  * Metadata stored alongside an SHL for access control.
  */
 export interface SHLMetadata {
-  /** Passcode required to access the link */
+  /**
+   * Hash of the passcode required to access the link: `scrypt$N$r$p$salt$hash`,
+   * or an unsalted SHA-256 hex digest for links created before 0.7.0.
+   */
   passcode?: string;
   /** Maximum number of times the link can be accessed */
   maxAccesses?: number;
   /** Number of times the link has been accessed */
   accessCount?: number;
+  /** Wrong passcodes entered so far (the server handler disables the link at its limit) */
+  failedPasscodeAttempts?: number;
   /** ISO 8601 expiration date */
   expiresAt?: string;
   /** ISO 8601 creation date */
