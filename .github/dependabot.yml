@@ -1,0 +1,47 @@
+# Weekly version-update pull requests. Each one runs the CI workflow
+# before it can merge.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      # Minor and patch bumps land as one PR; majors stay separate for review.
+      minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    # Majors held until the Node support floor is decided (fhirflyllc-37sr).
+    # Remove each rule once its upgrade lands.
+    ignore:
+      # vitest 5 needs Node >=22.12; CI still tests 18 and 20.
+      - dependency-name: "vitest"
+        update-types: ["version-update:semver-major"]
+      # eslint 10 needs Node >=20.19; CI still tests 18.
+      - dependency-name: "eslint"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@eslint/js"
+        update-types: ["version-update:semver-major"]
+      # vite 8 needs Node >=20.19; held at ^7 on purpose.
+      - dependency-name: "vite"
+        update-types: ["version-update:semver-major"]
+      # typescript-eslint does not support TypeScript 7 yet (peer <6.1.0).
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # Node types track the lowest supported Node, not the newest.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(ci)"
